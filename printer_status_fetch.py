@@ -1092,7 +1092,9 @@ def fetch_bambu():
         # Implicit FTPS on port 990
         raw_sock = socket.create_connection((BAMBU_IP, 990), timeout=10)
         tls_sock = ctx.wrap_socket(raw_sock, server_hostname=BAMBU_IP)
-        ftp = ftplib.FTP()
+        # Without a timeout here ftplib opens the DATA connection with none, and a read on it never ends if the A1 goes
+        # quiet mid-transfer: that froze this daemon from 20 to 22 Dec 2026.
+        ftp = ftplib.FTP(timeout=10)
         ftp.af = socket.AF_INET
         ftp.sock = tls_sock
         ftp.file = tls_sock.makefile('r', encoding='utf-8', errors='replace')

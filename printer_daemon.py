@@ -41,6 +41,12 @@ RECOVERY_RECONNECT_S = 30       # wait for Klipper to reconnect after FIRMWARE_R
 # Klipper briefly shows "klippy_disconnect"/"error" during MCU reconnect sequence.
 RECONNECT_GRACE_S = 60          # seconds to ignore error states after coming back online
 
+# Stuck-cycle watchdog: a cycle that has not finished in this long is hung (a socket with no timeout). The process exits
+# and launchd (KeepAlive) starts a fresh one. Far longer than a slow honest cycle: every call in it has its own timeout of
+# seconds, and auto-profiling runs in its own thread.
+STUCK_AFTER_S = 900
+_last_beat = time.monotonic()
+
 # CPU/thermal alert thresholds
 CPU_LOAD_WARN = 1.2
 CPU_TEMP_WARN = 78.0  # °C (H616 normally runs 70-75°C during printing)
@@ -85,6 +91,24 @@ def _shutdown(sig, frame):
 
 signal.signal(signal.SIGTERM, _shutdown)
 signal.signal(signal.SIGINT, _shutdown)
+
+
+def _beat():
+    global _last_beat
+    _last_beat = time.monotonic()
+
+
+def _watchdog(check_every=30, exit_fn=os._exit):
+    """Exit when the main loop has not come round for STUCK_AFTER_S. Cannot harm a print: the one thing this
+    daemon ever writes to a printer (SAVE_VARIABLE, never while printing) is a single request with a 10 s timeout."""
+    while _running:
+        time.sleep(check_every)
+        stuck = time.monotonic() - _last_beat
+        if stuck > STUCK_AFTER_S:
+            print(f"[{datetime.now().isoformat()}] WATCHDOG: no cycle finished for {stuck:.0f}s; exiting so launchd restarts me")
+            sys.stdout.flush()
+            exit_fn(1)
+            return
 
 
 def is_printing(data):
@@ -692,7 +716,11 @@ def main():
     print(f"  CPU monitoring: sysload>{CPU_LOAD_WARN}, temp>{CPU_TEMP_WARN}°C")
     sys.stdout.flush()
 
+    _beat()
+    threading.Thread(target=_watchdog, name="watchdog", daemon=True).start()
+
     while _running:
+        _beat()
         try:
             data = run_fetch()
             consecutive_errors = 0
@@ -768,6 +796,7 @@ def main():
         # Sleep in small increments so SIGTERM is responsive
         deadline = time.time() + interval
         while _running and time.time() < deadline:
+            _beat()
             time.sleep(1)
 
     print(f"[{datetime.now().isoformat()}] Daemon shutting down gracefully")
