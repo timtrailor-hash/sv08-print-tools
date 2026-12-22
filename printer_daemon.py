@@ -99,8 +99,9 @@ def _beat():
 
 
 def _watchdog(check_every=30, exit_fn=os._exit):
-    """Exit when the main loop has not come round for STUCK_AFTER_S. Cannot harm a print: the one thing this
-    daemon ever writes to a printer (SAVE_VARIABLE, never while printing) is a single request with a 10 s timeout."""
+    """Exit when the main loop has not come round for STUCK_AFTER_S. Exiting cannot harm a print: what this
+    daemon sends a printer (M220 auto-speed, SAVE_VARIABLE, the profile upload) goes as single requests with timeouts of
+    seconds, all long over by the time this fires."""
     while _running:
         time.sleep(check_every)
         stuck = time.monotonic() - _last_beat
